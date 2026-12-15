@@ -1,0 +1,9 @@
+{
+  "name": "AsistApp Minimarket",
+  "short_name": "AsistApp",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f2e25",
+  "theme_color": "#0f2e25",
+  "icons": []
+}
