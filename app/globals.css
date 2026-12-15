@@ -161,6 +161,12 @@ tfoot td{border-top:1.5px solid var(--line);border-bottom:0;background:#f9fafb}
 .cal-day .mins{font-size:10px;color:var(--amber);font-weight:700;white-space:nowrap}
 .legend{display:flex;gap:12px 15px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:12px}
 .legend i{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle}
+/* Calendario en su propia sección: más compacto para que no colapse en móvil */
+.cal-compact{max-width:560px;margin:0 auto}
+.cal-compact .cal{gap:5px}
+.cal-compact .cal-day{aspect-ratio:auto;min-height:52px;font-size:12.5px;padding:5px 2px}
+.cal-compact .cal .dow{font-size:10px}
+.cal-compact .cal-day .mins{font-size:9px}
 
 /* QR */
 .qr-box{text-align:center}

@@ -186,6 +186,16 @@ export default function Home() {
     return () => { cancelled = true; };
   }, []);
 
+  // ---------- PWA: registrar Service Worker (instalable en celular) ----------
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    const register = () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register, { once: true });
+  }, []);
+
   // ---------- Tiempo real (admin ve asistencias al instante) ----------
   useEffect(() => {
     if (dataSource !== "supabase" || !supabase) return;
@@ -1046,17 +1056,13 @@ export default function Home() {
         <div className="grid2">
           <div>
             <div className="panel">
-              <div className="panel-head">
-                <div><h3>Mi calendario</h3><p className="panel-sub" style={{ margin: 0 }}>Tus asistencias, tardanzas y faltas del mes</p></div>
-                <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: "auto" }} />
-              </div>
-              <Calendario worker={user} />
-            </div>
-            <div className="panel">
               <h3>Últimas marcaciones</h3>
               <p className="panel-sub">Entrada programada: {String(user.hora_entrada).slice(0, 5)} · tolerancia {config.tolerancia_minutos} min</p>
               {tablaAsistencias([...misAsistencias].sort((a, b) => (b.fecha + (b.hora_entrada || "")).localeCompare(a.fecha + (a.hora_entrada || ""))).slice(0, 6), false)}
-              <button className="btn ghost small" style={{ marginTop: 12 }} onClick={() => setView("mias")}>Ver todas mis asistencias</button>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+                <button className="btn ghost small" onClick={() => setView("mias")}>Ver todas mis asistencias</button>
+                <button className="btn ghost small" onClick={() => setView("calendario")}><CalendarDays size={15} /> Ver mi calendario</button>
+              </div>
             </div>
           </div>
           <div>
@@ -1414,6 +1420,26 @@ export default function Home() {
     );
   }
 
+  function VistaCalendario() {
+    const r = miResumen;
+    return (
+      <div className="panel" style={{ maxWidth: 860, margin: "0 auto" }}>
+        <div className="panel-head">
+          <div>
+            <h3>Mi calendario</h3>
+            <p className="panel-sub" style={{ margin: 0 }}>
+              Tus asistencias, tardanzas y faltas del mes · <b style={{ color: "var(--danger)" }}>{money(r?.descuento || 0)}</b> de descuento ({r?.minutos || 0} min)
+            </p>
+          </div>
+          <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: "auto" }} />
+        </div>
+        <div className="cal-compact">
+          <Calendario worker={user} />
+        </div>
+      </div>
+    );
+  }
+
   // ---------- Pantallas ----------
   if (loading) {
     return (
@@ -1462,6 +1488,7 @@ export default function Home() {
   ];
   const navTrabajador = [
     { id: "dashboard", label: "Mi panel", icon: <LayoutDashboard /> },
+    { id: "calendario", label: "Mi calendario", icon: <CalendarDays /> },
     { id: "escanear", label: "Escanear QR", icon: <ScanLine /> },
     { id: "mias", label: "Mis asistencias", icon: <CalendarCheck2 /> },
   ];
@@ -1473,6 +1500,7 @@ export default function Home() {
     reportes: "Reportes y descuentos",
     qr: "QR para registrar asistencia",
     config: "Configuración",
+    calendario: "Mi calendario",
     escanear: "Escanear QR",
     mias: "Mis asistencias",
   };
@@ -1551,6 +1579,7 @@ export default function Home() {
         {view === "reportes" && isAdmin && <VistaReportes />}
         {view === "qr" && isAdmin && vistaQrAdmin}
         {view === "config" && isAdmin && <VistaConfig />}
+        {view === "calendario" && !isAdmin && <VistaCalendario />}
         {view === "escanear" && !isAdmin && vistaEscanear}
         {view === "mias" && !isAdmin && <VistaMisAsistencias />}
       </main>
