@@ -115,6 +115,7 @@ export default function Home() {
   const [hasTorch, setHasTorch] = useState(false);
   const [scanResult, setScanResult] = useState(null);
   const [manualCode, setManualCode] = useState("");
+  const [videoDebug, setVideoDebug] = useState("");
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -379,6 +380,7 @@ export default function Home() {
   async function startScan() {
     setScanResult(null);
     setScanStatus("starting");
+    setVideoDebug("");
     scanLockRef.current = false;
     stopCameraTracks();
     try {
@@ -411,11 +413,41 @@ export default function Home() {
       streamRef.current = stream;
       const video = videoRef.current;
       if (!video) throw new Error("Vista previa no lista");
-      video.srcObject = stream;
+
+      // iOS Safari: atributos inline deben estar presentes ANTES de play()
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
       video.muted = true;
+      video.autoplay = true;
       video.playsInline = true;
-      await video.play();
+      video.srcObject = stream;
+
+      // Esperar metadata para que iOS tenga dimensiones antes de reproducir
+      if (video.readyState < 1) {
+        await new Promise((resolve, reject) => {
+          const onMeta = () => { cleanup(); resolve(); };
+          const onErr = () => { cleanup(); reject(new Error("No se pudo cargar el video de la cámara")); };
+          const cleanup = () => {
+            video.removeEventListener("loadedmetadata", onMeta);
+            video.removeEventListener("error", onErr);
+          };
+          video.addEventListener("loadedmetadata", onMeta, { once: true });
+          video.addEventListener("error", onErr, { once: true });
+          // si ya llegó metadata entre líneas
+          if (video.readyState >= 1) { cleanup(); resolve(); }
+        });
+      }
+      try {
+        await video.play();
+      } catch (playErr) {
+        // Algunos iOS requieren un segundo intento tras metadata
+        await new Promise((r) => setTimeout(r, 120));
+        await video.play();
+      }
+
       const track = stream.getVideoTracks()[0];
+      const settings = track?.getSettings?.() || {};
+      setVideoDebug(`${settings.width || video.videoWidth || 0}x${settings.height || video.videoHeight || 0}`);
       try { setHasTorch(Boolean(track?.getCapabilities?.().torch)); } catch { setHasTorch(false); }
       setTorchOn(false);
       setScanning(true);
@@ -426,7 +458,17 @@ export default function Home() {
         if (scanLockRef.current) return;
         const v = videoRef.current;
         const canvas = canvasRef.current;
-        if (!v || !canvas || v.readyState < 2 || !v.videoWidth) return;
+        if (!v || !canvas) return;
+        // actualizar diagnóstico en pantalla (útil en iPhone)
+        const t = streamRef.current?.getVideoTracks?.()[0];
+        const s = t?.getSettings?.() || {};
+        const dbg = `video:${v.videoWidth}x${v.videoHeight} ready:${v.readyState} track:${t?.readyState || "-"} cam:${s.width || "?"}x${s.height || "?"}`;
+        setVideoDebug((prev) => (prev === dbg ? prev : dbg));
+        // si iOS pausó el video pero la pista sigue viva, reintentar play
+        if (v.paused && t?.readyState === "live") {
+          v.play().catch(() => {});
+        }
+        if (v.readyState < 2 || !v.videoWidth) return;
         const maxW = 720;
         const scale = Math.min(1, maxW / v.videoWidth);
         canvas.width = Math.round(v.videoWidth * scale);
@@ -465,6 +507,7 @@ export default function Home() {
   function stopScan() {
     stopCameraTracks();
     setScanning(false);
+    setVideoDebug("");
     setScanStatus((prev) => (prev === "error" ? prev : "idle"));
   }
 
@@ -974,14 +1017,28 @@ export default function Home() {
           Apunte su cámara al código QR que muestra la administración. Para registrar la salida, vuelva a escanear al finalizar su turno.
         </p>
         <div className="scanner-wrap">
+          {/* Video: fuente de cámara (oculto visualmente). En iPhone el <video> a veces no pinta
+              aunque la pista esté activa; por eso la vista previa se dibuja en el canvas. */}
           <video
-            ref={(el) => { videoRef.current = el; if (el) el.muted = true; }}
-            className="scanner-video"
+            ref={(el) => {
+              videoRef.current = el;
+              if (el) {
+                el.muted = true;
+                el.defaultMuted = true;
+                el.setAttribute("muted", "");
+                el.setAttribute("playsinline", "");
+                el.setAttribute("webkit-playsinline", "");
+                el.autoplay = true;
+                el.playsInline = true;
+              }
+            }}
+            className="scanner-video-source"
             autoPlay
             playsInline
             muted
-            aria-label="Vista previa de la cámara"
+            aria-hidden="true"
           />
+          <canvas ref={canvasRef} className="scanner-video" aria-label="Vista previa de la cámara" />
           {!scanning && (
             <div className="scanner-placeholder">
               <ScanLine size={44} strokeWidth={1.5} />
@@ -1004,7 +1061,11 @@ export default function Home() {
             </>
           )}
         </div>
-        <canvas ref={canvasRef} hidden aria-hidden="true" />
+        {videoDebug && (
+          <p className="muted small" style={{ textAlign: "center", margin: "8px 0 0" }}>
+            Cámara: {videoDebug}
+          </p>
+        )}
         {scanStatus === "starting" && (
           <p style={{ textAlign: "center", fontWeight: 650, color: "var(--accent-dark)", margin: "12px 0 0" }}>
             Iniciando cámara…
