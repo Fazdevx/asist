@@ -44,6 +44,37 @@ const initials = (name = "") =>
     .join("")
     .toUpperCase();
 
+// Componentes de nivel superior con su propio reloj: NO re-renderizan el resto de la app
+// (si el reloj viviera en Home, cada segundo se recrearían las vistas internas y se perdería el video).
+function LiveClock() {
+  const [now, setNow] = useState(() => limaNow());
+  useEffect(() => {
+    const t = setInterval(() => setNow(limaNow()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="live-clock">
+      <Clock3 size={20} />
+      <span><b className="num">{now.hora} hrs</b><span>{prettyDate(now.fecha)} · Lima</span></span>
+    </div>
+  );
+}
+
+function QrRefreshCountdown() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const seg = 300 - Math.floor((now % 300000) / 1000);
+  const txt = `${String(Math.floor(seg / 60)).padStart(2, "0")}:${String(seg % 60).padStart(2, "0")}`;
+  return (
+    <p className="qr-count">
+      Se renueva en {txt} (también al escanear, el sistema acepta el QR anterior por 5 min)
+    </p>
+  );
+}
+
 export default function Home() {
   const [loading, setLoading] = useState(true);
   const [workers, setWorkers] = useState([]);
@@ -56,7 +87,6 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false); // sidebar hamburguesa (móvil)
   const [month, setMonth] = useState("");
   const [toast, setToast] = useState(null);
-  const [nowTick, setNowTick] = useState(Date.now());
 
   // login
   const [loginForm, setLoginForm] = useState({ usuario: "", clave: "" });
@@ -153,11 +183,6 @@ export default function Home() {
       setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
-    const t = setInterval(() => setNowTick(Date.now()), 1000);
-    return () => clearInterval(t);
   }, []);
 
   // Menú hamburguesa: bloquear scroll del fondo, cerrar con Escape o al pasar a escritorio
@@ -387,6 +412,8 @@ export default function Home() {
       const video = videoRef.current;
       if (!video) throw new Error("Vista previa no lista");
       video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
       await video.play();
       const track = stream.getVideoTracks()[0];
       try { setHasTorch(Boolean(track?.getCapabilities?.().torch)); } catch { setHasTorch(false); }
@@ -481,8 +508,6 @@ export default function Home() {
     const t = setInterval(gen, 10000);
     return () => { alive = false; clearInterval(t); };
   }, [view, config]);
-
-  const segundosRefresh = 300 - Math.floor((nowTick % 300000) / 1000);
 
   // ---------- Derivados ----------
   const isAdmin = user?.rol === "admin";
@@ -705,8 +730,6 @@ export default function Home() {
   }
 
   // ---------- Render helpers ----------
-  const lima = limaNow();
-  const segundosRefreshTxt = `${String(Math.floor(segundosRefresh / 60)).padStart(2, "0")}:${String(segundosRefresh % 60).padStart(2, "0")}`;
 
   function estadoPill(a) {
     if (Number(a.minutos_tardanza) > 0) return <span className="pill warn">Tardanza · {a.minutos_tardanza} min</span>;
@@ -942,8 +965,9 @@ export default function Home() {
     );
   }
 
-  function VistaEscanear() {
-    return (
+  // JSX directo (no componente interno): React conserva el mismo nodo <video> entre
+  // re-renderizados, así la cámara nunca se pierde ni parpadea.
+  const vistaEscanear = (
       <div className="panel" style={{ maxWidth: 640, margin: "0 auto" }}>
         <h3 style={{ textAlign: "center" }}>Registrar asistencia</h3>
         <p className="panel-sub" style={{ textAlign: "center" }}>
@@ -951,7 +975,7 @@ export default function Home() {
         </p>
         <div className="scanner-wrap">
           <video
-            ref={videoRef}
+            ref={(el) => { videoRef.current = el; if (el) el.muted = true; }}
             className="scanner-video"
             autoPlay
             playsInline
@@ -1035,11 +1059,9 @@ export default function Home() {
           <button className="btn accent" onClick={handleManualCode}><Fingerprint size={17} /> Marcar</button>
         </div>
       </div>
-    );
-  }
+  );
 
-  function VistaQRAdmin() {
-    return (
+  const vistaQrAdmin = (
       <div className="panel qr-box" ref={qrPanelRef} style={{ maxWidth: 680, margin: "0 auto" }}>
         <h3 style={{ fontSize: 22 }}>QR del mostrador · {config.nombre_negocio}</h3>
         <p className="panel-sub">
@@ -1054,15 +1076,14 @@ export default function Home() {
           <div className="manual-code">{qrData?.codigo || "------"}</div>
           <p className="muted small" style={{ margin: 0 }}>Código manual para quien no pueda abrir la cámara</p>
         </div>
-        <p className="qr-count">Se renueva en {segundosRefreshTxt} (también al escanear, el sistema acepta el QR anterior por 5 min)</p>
-        <p className="muted small">Fecha válida: {qrData ? prettyDate(qrData.fecha) : lima.fecha} · Solo sirve hoy, en este negocio.</p>
+        <QrRefreshCountdown />
+        <p className="muted small">Fecha válida: {qrData ? prettyDate(qrData.fecha) : prettyDate(todayLima())} · Solo sirve hoy, en este negocio.</p>
         <div className="scan-actions">
           <button className="btn primary" onClick={() => qrPanelRef.current?.requestFullscreen?.().catch(() => {})}><Maximize2 size={16} /> Pantalla completa</button>
           <button className="btn ghost" onClick={async () => { const d = await makeQrData(config); setQrData(d); setQrImg(await QRCode.toDataURL(d.payload, { width: 640, margin: 2 })); showToast("Código QR renovado"); }}><RefreshCw size={16} /> Renovar ahora</button>
         </div>
       </div>
-    );
-  }
+  );
 
   function VistaPersonal() {
     const lista = workers.filter((w) => w.rol === "trabajador").concat(workers.filter((w) => w.rol === "admin"));
@@ -1385,19 +1406,16 @@ export default function Home() {
                 : "Su asistencia, sus tardanzas y su descuento."}
             </p>
           </div>
-          <div className="live-clock">
-            <Clock3 size={20} />
-            <span><b className="num">{lima.hora} hrs</b><span>{prettyDate(lima.fecha)} · Lima</span></span>
-          </div>
+          <LiveClock />
         </div>
 
         {view === "dashboard" && (isAdmin ? <DashboardAdmin /> : <DashboardTrabajador />)}
         {view === "asistencias" && isAdmin && <VistaAsistenciasAdmin />}
         {view === "personal" && isAdmin && <VistaPersonal />}
         {view === "reportes" && isAdmin && <VistaReportes />}
-        {view === "qr" && isAdmin && <VistaQRAdmin />}
+        {view === "qr" && isAdmin && vistaQrAdmin}
         {view === "config" && isAdmin && <VistaConfig />}
-        {view === "escanear" && !isAdmin && <VistaEscanear />}
+        {view === "escanear" && !isAdmin && vistaEscanear}
         {view === "mias" && !isAdmin && <VistaMisAsistencias />}
       </main>
 
