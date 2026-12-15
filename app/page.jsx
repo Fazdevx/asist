@@ -186,6 +186,79 @@ export default function Home() {
     return () => { cancelled = true; };
   }, []);
 
+  // ---------- Tiempo real (admin ve asistencias al instante) ----------
+  useEffect(() => {
+    if (dataSource !== "supabase" || !supabase) return;
+    let cancelled = false;
+
+    async function refreshAsistencias() {
+      try {
+        const { data, error } = await supabase
+          .from("asistencias")
+          .select("*")
+          .order("fecha", { ascending: false });
+        if (!cancelled && !error && Array.isArray(data)) {
+          setAsistencias(data);
+        }
+      } catch {}
+    }
+
+    async function refreshWorkers() {
+      try {
+        const { data, error } = await supabase.from("trabajadores").select("*").order("nombre");
+        if (!cancelled && !error && Array.isArray(data) && data.length) {
+          setWorkers(data);
+          setUser((u) => (u ? data.find((w) => w.id === u.id) || u : u));
+        }
+      } catch {}
+    }
+
+    // Suscripción realtime (requiere Realtime habilitado en la tabla en Supabase)
+    const channel = supabase
+      .channel("asistencias-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "asistencias" }, (payload) => {
+        // Actualización optimista + refresco para consistencia
+        setAsistencias((prev) => {
+          const next = [...prev];
+          if (payload.eventType === "INSERT" && payload.new) {
+            const i = next.findIndex((a) => a.id === payload.new.id);
+            if (i >= 0) next[i] = payload.new; else next.unshift(payload.new);
+          } else if (payload.eventType === "UPDATE" && payload.new) {
+            const i = next.findIndex((a) => a.id === payload.new.id);
+            if (i >= 0) next[i] = payload.new; else next.unshift(payload.new);
+          } else if (payload.eventType === "DELETE" && payload.old) {
+            return next.filter((a) => a.id !== payload.old.id);
+          }
+          return next;
+        });
+        refreshAsistencias();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "trabajadores" }, () => {
+        refreshWorkers();
+      })
+      .subscribe();
+
+    // Respaldo por polling (por si Realtime no está habilitado en el proyecto)
+    const poll = setInterval(() => {
+      refreshAsistencias();
+      refreshWorkers();
+    }, 8000);
+
+    // Refrescar al volver a la pestaña/app (útil en celular)
+    const onFocus = () => { refreshAsistencias(); refreshWorkers(); };
+    const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      try { supabase.removeChannel(channel); } catch {}
+    };
+  }, [dataSource]);
+
   // Menú hamburguesa: bloquear scroll del fondo, cerrar con Escape o al pasar a escritorio
   useEffect(() => {
     if (!menuOpen) return;
@@ -856,10 +929,10 @@ export default function Home() {
     const m = month || currentMonth();
     const [y, mo] = m.split("-").map(Number);
     const dias = new Date(y, mo, 0).getDate();
-    const offset = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+    const offset = (new Date(y, mo - 1, 1).getDay() + 6) % 7; // lunes = 0
     const hoy = todayLima();
     const cells = [];
-    for (let i = 0; i < offset; i++) cells.push(<span key={"e" + i} />);
+    for (let i = 0; i < offset; i++) cells.push(<span key={"e" + i} className="cal-empty" aria-hidden="true" />);
     for (let d = 1; d <= dias; d++) {
       const fecha = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       const dow = new Date(fecha + "T12:00:00").getDay();
@@ -873,19 +946,21 @@ export default function Home() {
       else if (fecha === hoy) label = <span className="mins">hoy</span>;
       cells.push(
         <div key={d} className={`cal-day ${cls} ${fecha === hoy ? "today" : ""}`} title={prettyDate(fecha)}>
-          <span>{d}</span>{label}<span className="dot" style={{ visibility: rec || (cls === "absent") ? "visible" : "hidden" }} />
+          <span className="cal-num">{d}</span>
+          {label}
+          <span className="dot" style={{ visibility: rec || (cls === "absent") ? "visible" : "hidden" }} />
         </div>
       );
     }
     return (
-      <div>
-        <div className="cal">
+      <div className="cal-wrap">
+        <div className="cal" role="grid" aria-label={`Calendario ${m}`}>
           {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => <span key={d} className="dow">{d}</span>)}
           {cells}
         </div>
         <div className="legend">
           <span><i style={{ background: "var(--ok)" }} />A tiempo</span>
-          <span><i style={{ background: "var(--warn)" }} />Tardanza</span>
+          <span><i style={{ background: "#dc6803" }} />Tardanza</span>
           <span><i style={{ background: "var(--danger)" }} />Falta (sin registro)</span>
           <span><i style={{ background: "#c9d4ce" }} />Domingo / futuro</span>
         </div>
