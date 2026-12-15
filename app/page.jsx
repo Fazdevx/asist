@@ -995,7 +995,7 @@ export default function Home() {
           <div className="panel">
             <div className="panel-head">
               <div><h3>Asistencia últimos 7 días</h3><p className="panel-sub" style={{ margin: 0 }}>Registros por día (amarillo = mayoría con tardanza)</p></div>
-              <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: "auto" }} />
+              <input type="month" className="input input-month" value={month} onChange={(e) => setMonth(e.target.value)} />
             </div>
             <div className="bars">
               {ultimos7.map((d) => (
@@ -1014,9 +1014,9 @@ export default function Home() {
             <p className="panel-sub">Ranking del mes · {money(adminStats.descuentoMes)} en total</p>
             {ranking.filter((r) => r.worker.activo).map((r) => (
               <div key={r.worker.id} style={{ marginBottom: 13 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5 }}>
-                  <span><b>{r.worker.nombre}</b> <span className="muted">· {r.tardanzas} tard. ({r.minutos} min)</span></span>
-                  <b style={{ color: r.descuento > 0 ? "var(--danger)" : "inherit" }}>{money(r.descuento)}</b>
+                <div className="rank-row">
+                  <span className="rank-name"><b>{r.worker.nombre}</b> <span className="muted">· {r.tardanzas} tard. ({r.minutos} min)</span></span>
+                  <b className="rank-val" style={{ color: r.descuento > 0 ? "var(--danger)" : "inherit" }}>{money(r.descuento)}</b>
                 </div>
                 <div className="progress"><div style={{ width: `${(r.descuento / maxDesc) * 100}%` }} /></div>
               </div>
@@ -1071,8 +1071,9 @@ export default function Home() {
               <p className="panel-sub">Con tu sueldo actual de {money(user.sueldo)}</p>
               <Desglose sueldo={user.sueldo} />
               <div style={{ marginTop: 16 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5 }}>
-                  <span>Descuento del mes sobre tu sueldo</span><b>{pctDesc.toFixed(1)}%</b>
+                <div className="rank-row">
+                  <span className="rank-name">Descuento del mes sobre tu sueldo</span>
+                  <b className="rank-val">{pctDesc.toFixed(1)}%</b>
                 </div>
                 <div className="progress"><div style={{ width: `${pctDesc}%` }} /></div>
                 <p className="muted small" style={{ margin: "4px 0 0" }}>Neto estimado a pagar: <b style={{ color: "var(--ok)" }}>{money(r.neto)}</b></p>
@@ -1413,7 +1414,7 @@ export default function Home() {
       <div className="panel">
         <div className="panel-head">
           <div><h3>Mis asistencias</h3><p className="panel-sub" style={{ margin: 0 }}>Descuento de este mes: <b style={{ color: "var(--danger)" }}>{money(miResumen?.descuento || 0)}</b> · {miResumen?.minutos || 0} min de tardanza</p></div>
-          <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: "auto" }} />
+          <input type="month" className="input input-month" value={month} onChange={(e) => setMonth(e.target.value)} />
         </div>
         {tablaAsistencias(lista, false)}
       </div>
@@ -1431,7 +1432,7 @@ export default function Home() {
               Tus asistencias, tardanzas y faltas del mes · <b style={{ color: "var(--danger)" }}>{money(r?.descuento || 0)}</b> de descuento ({r?.minutos || 0} min)
             </p>
           </div>
-          <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: "auto" }} />
+          <input type="month" className="input input-month" value={month} onChange={(e) => setMonth(e.target.value)} />
         </div>
         <div className="cal-compact">
           <Calendario worker={user} />
