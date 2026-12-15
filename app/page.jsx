@@ -30,7 +30,7 @@ import {
   LogOut, Clock3, ShieldCheck, Camera, Plus, Pencil, Trash2,
   Download, Upload, Printer, X, RefreshCw, Maximize2, CheckCircle2,
   XCircle, AlertTriangle, Wallet, AlarmClock, Banknote, Timer,
-  CalendarDays, FileText, Fingerprint, ScanLine, Menu,
+  CalendarDays, FileText, Fingerprint, ScanLine, Menu, SwitchCamera, Flashlight,
 } from "lucide-react";
 
 const LS_DATA = "asistapp_v1";
@@ -77,11 +77,20 @@ export default function Home() {
   const [qrImg, setQrImg] = useState("");
   const qrPanelRef = useRef(null);
 
-  // escáner trabajador
+  // escáner trabajador (cámara propia + jsQR: la vista previa no depende de la librería)
   const [scanning, setScanning] = useState(false);
+  const [scanStatus, setScanStatus] = useState("idle"); // idle | starting | scanning | error
+  const [facing, setFacing] = useState("environment");
+  const [torchOn, setTorchOn] = useState(false);
+  const [hasTorch, setHasTorch] = useState(false);
   const [scanResult, setScanResult] = useState(null);
   const [manualCode, setManualCode] = useState("");
-  const scannerRef = useRef(null);
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanTimerRef = useRef(null);
+  const jsQRRef = useRef(null);
+  const facingRef = useRef("environment");
   const scanLockRef = useRef(false);
 
   // config form
@@ -324,48 +333,130 @@ export default function Home() {
     setTimeout(() => { scanLockRef.current = false; }, 2500);
   }
 
-  // ---------- Cámara ----------
-  async function startScan() {
-    setScanResult(null);
-    scanLockRef.current = false;
-    try {
-      const mod = await import("html5-qrcode");
-      const Html5Qrcode = mod.Html5Qrcode;
-      scannerRef.current = new Html5Qrcode("reader");
-      const onOk = (decoded) => { handleScanText(decoded); };
-      try {
-        await scannerRef.current.start(
-          { facingMode: { exact: "environment" } },
-          { fps: 10, qrbox: { width: 260, height: 260 } },
-          onOk,
-          () => {}
-        );
-      } catch {
-        scannerRef.current = new Html5Qrcode("reader");
-        await scannerRef.current.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 260, height: 260 } },
-          onOk,
-          () => {}
-        );
-      }
-      setScanning(true);
-    } catch (e) {
-      setScanning(false);
-      setScanResult({
-        type: "err",
-        titulo: "No se pudo abrir la cámara",
-        detalle: "Revisa el permiso de cámara del navegador. Alternativa: escribe el código de 6 dígitos del QR del mostrador. (La cámara requiere HTTPS o abrir la app en localhost).",
-      });
+  // ---------- Cámara (getUserMedia + jsQR) ----------
+  function cameraErrorMessage(e) {
+    if (typeof window !== "undefined" && !window.isSecureContext)
+      return "La cámara solo funciona en una conexión segura (HTTPS) o en localhost. Abra la app desde su dirección https://… (por ejemplo, la de Vercel). Si no, use el código manual de 6 dígitos.";
+    switch (e?.name) {
+      case "NotAllowedError":
+      case "SecurityError":
+        return "Permiso de cámara denegado. Permita el acceso a la cámara en los ajustes del navegador (candado/datos del sitio → Cámara → Permitir) y vuelva a intentarlo. Si no, use el código manual de 6 dígitos.";
+      case "NotFoundError":
+      case "OverconstrainedError":
+        return "Este dispositivo no tiene una cámara disponible para la app. Use el código manual de 6 dígitos del QR del mostrador.";
+      case "NotReadableError":
+        return "La cámara está siendo usada por otra aplicación o no pudo iniciarse. Cierre las demás apps que usen la cámara y vuelva a intentarlo.";
+      default:
+        return `No se pudo abrir la cámara${e?.message ? `: ${e.message}` : ""}. Use el código manual de 6 dígitos del QR del mostrador.`;
     }
   }
-  async function stopScan() {
-    const s = scannerRef.current;
-    scannerRef.current = null;
+
+  async function startScan() {
+    setScanResult(null);
+    setScanStatus("starting");
+    scanLockRef.current = false;
+    stopCameraTracks();
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw Object.assign(new Error("getUserMedia no disponible"), { name: "SecurityError" });
+      }
+      if (!jsQRRef.current) {
+        jsQRRef.current = (await import("jsqr")).default;
+      }
+      const jsQR = jsQRRef.current;
+      const constraints = {
+        video: {
+          facingMode: { ideal: facingRef.current },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      };
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (e) {
+        // Si la cámara pedida no existe/falla, reintentar con cualquier cámara
+        if (e?.name === "NotFoundError" || e?.name === "OverconstrainedError") {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } else {
+          throw e;
+        }
+      }
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) throw new Error("Vista previa no lista");
+      video.srcObject = stream;
+      await video.play();
+      const track = stream.getVideoTracks()[0];
+      try { setHasTorch(Boolean(track?.getCapabilities?.().torch)); } catch { setHasTorch(false); }
+      setTorchOn(false);
+      setScanning(true);
+      setScanStatus("scanning");
+      showToast("Escaneando… apunte la cámara al QR del mostrador");
+      if (scanTimerRef.current) clearInterval(scanTimerRef.current);
+      scanTimerRef.current = setInterval(() => {
+        if (scanLockRef.current) return;
+        const v = videoRef.current;
+        const canvas = canvasRef.current;
+        if (!v || !canvas || v.readyState < 2 || !v.videoWidth) return;
+        const maxW = 720;
+        const scale = Math.min(1, maxW / v.videoWidth);
+        canvas.width = Math.round(v.videoWidth * scale);
+        canvas.height = Math.round(v.videoHeight * scale);
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+        try {
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" });
+          if (code?.data) handleScanText(code.data);
+        } catch {}
+      }, 280);
+    } catch (e) {
+      stopCameraTracks();
+      setScanning(false);
+      setScanStatus("error");
+      setScanResult({ type: "err", titulo: "No se pudo abrir la cámara", detalle: cameraErrorMessage(e) });
+    }
+  }
+
+  function stopCameraTracks() {
+    if (scanTimerRef.current) {
+      clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setTorchOn(false);
+    setHasTorch(false);
+  }
+
+  function stopScan() {
+    stopCameraTracks();
     setScanning(false);
-    if (s) {
-      try { await s.stop(); } catch {}
-      try { s.clear(); } catch {}
+    setScanStatus((prev) => (prev === "error" ? prev : "idle"));
+  }
+
+  async function switchCamera() {
+    const next = facingRef.current === "environment" ? "user" : "environment";
+    facingRef.current = next;
+    setFacing(next);
+    await startScan();
+  }
+
+  async function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {
+      showToast("Este dispositivo no permite activar la linterna desde la app.", true);
     }
   }
   useEffect(() => {
@@ -858,14 +949,65 @@ export default function Home() {
         <p className="panel-sub" style={{ textAlign: "center" }}>
           Apunte su cámara al código QR que muestra la administración. Para registrar la salida, vuelva a escanear al finalizar su turno.
         </p>
-        <div id="reader" />
-        {scanning
-          ? <p style={{ textAlign: "center", fontWeight: 650, color: "var(--accent-dark)" }}>Buscando el código QR… manténgalo dentro del recuadro.</p>
-          : <p style={{ textAlign: "center" }} className="muted">La cámara está apagada.</p>}
+        <div className="scanner-wrap">
+          <video
+            ref={videoRef}
+            className="scanner-video"
+            autoPlay
+            playsInline
+            muted
+            aria-label="Vista previa de la cámara"
+          />
+          {!scanning && (
+            <div className="scanner-placeholder">
+              <ScanLine size={44} strokeWidth={1.5} />
+              <p style={{ margin: 0 }}>
+                {scanStatus === "starting"
+                  ? "Iniciando la cámara… conceda el permiso si el navegador lo solicita."
+                  : scanStatus === "error"
+                    ? "La cámara no pudo iniciar. Revise el mensaje inferior o use el código manual."
+                    : "La cámara está apagada. Pulse “Abrir cámara y escanear”."}
+              </p>
+            </div>
+          )}
+          {scanning && (
+            <>
+              <div className="viewfinder" aria-hidden="true" />
+              <div className="scan-status-badge" role="status">
+                <span className="pulse-dot" aria-hidden="true" />
+                Escaneando… apunte al QR
+              </div>
+            </>
+          )}
+        </div>
+        <canvas ref={canvasRef} hidden aria-hidden="true" />
+        {scanStatus === "starting" && (
+          <p style={{ textAlign: "center", fontWeight: 650, color: "var(--accent-dark)", margin: "12px 0 0" }}>
+            Iniciando cámara…
+          </p>
+        )}
         <div className="scan-actions">
-          {!scanning
-            ? <button className="btn primary" onClick={startScan}><Camera size={18} /> Abrir cámara y escanear</button>
-            : <button className="btn danger" onClick={() => { stopScan(); }}><X size={17} /> Cerrar cámara</button>}
+          {!scanning ? (
+            <button className="btn primary" onClick={startScan} disabled={scanStatus === "starting"}>
+              <Camera size={18} /> {scanStatus === "starting" ? "Iniciando cámara…" : "Abrir cámara y escanear"}
+            </button>
+          ) : (
+            <>
+              <button className="btn ghost" onClick={switchCamera}>
+                <SwitchCamera size={17} /> Cambiar cámara ({facing === "environment" ? "Trasera" : "Frontal"})
+              </button>
+              {hasTorch && (
+                <button
+                  className={`btn ${torchOn ? "accent" : "ghost"}`}
+                  onClick={toggleTorch}
+                  aria-pressed={torchOn}
+                >
+                  <Flashlight size={17} /> Linterna {torchOn ? "encendida" : "apagada"}
+                </button>
+              )}
+              <button className="btn danger" onClick={() => { stopScan(); }}><X size={17} /> Cerrar cámara</button>
+            </>
+          )}
         </div>
 
         {scanResult && (
